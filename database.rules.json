@@ -16,10 +16,6 @@
             ".read": "auth != null",
             ".write": true
         },
-        "conversations": {
-            ".read": "auth != null",
-            ".write": true
-        },
         "childProfiles": {
             ".read": true,
             ".write": true
