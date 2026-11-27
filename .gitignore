@@ -7,23 +7,43 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
-node_modules
-# dist is included for instant Raspberry Pi deployment without npm build
-dist-ssr
+# Dependencies
+node_modules/
+
+# Production build artifacts
+dist-ssr/
 *.local
+dist_electron/
+build/
+
+# Android Gradle build outputs & caches
+.gradle/
+android/.gradle/
+android/app/build/
+android/build/
+*.iml
+local.properties
+.cxx/
+captures/
+
+# Environment and sensitive keys
+.env
+.env.local
+.env.*.local
+
+# Python caches
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
 
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
-.idea
+.idea/
 .DS_Store
 *.suo
 *.ntvs*
 *.njsproj
 *.sln
 *.sw?
-dist_electron/
-build
-.env
-__pycache__/
-*.pyc
