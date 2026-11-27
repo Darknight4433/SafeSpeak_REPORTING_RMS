@@ -2,6 +2,12 @@
     "rules": {
         ".read": false,
         ".write": false,
+        "pairingSessions": {
+            "$code": {
+                ".read": true,
+                ".write": true
+            }
+        },
         "reports": {
             ".read": "auth != null",
             ".write": true
@@ -12,6 +18,26 @@
         },
         "conversations": {
             ".read": "auth != null",
+            ".write": true
+        },
+        "childProfiles": {
+            ".read": true,
+            ".write": true
+        },
+        "routines": {
+            ".read": true,
+            ".write": true
+        },
+        "dailyMoods": {
+            ".read": true,
+            ".write": true
+        },
+        "counsellingAppointments": {
+            ".read": true,
+            ".write": true
+        },
+        "caseRecords": {
+            ".read": true,
             ".write": true
         },
         "reportCounter": {

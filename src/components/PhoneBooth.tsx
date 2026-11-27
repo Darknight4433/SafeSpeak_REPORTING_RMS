@@ -29,6 +29,7 @@ import {
   Type
 } from 'lucide-react';
 import { phoneBoothManager, PhoneBoothTurn, ExtractedReportSlots, getSavedPhoneBoothWsUrl, savePhoneBoothWsUrl } from '@/lib/phoneBoothService';
+import { lookupPairingSession, formatPairingCode, savePairedHost } from '@/lib/pairingService';
 import { AudioVoiceDetector } from '@/lib/audioVoiceDetector';
 import { toast } from 'sonner';
 
@@ -67,6 +68,9 @@ export const PhoneBooth: React.FC<PhoneBoothProps> = ({ onSwitchToTyping, onRepo
   const [recognition, setRecognition] = useState<any>(null);
   const [isTestingConnection, setIsTestingConnection] = useState(false);
   const [testResult, setTestResult] = useState<{ success?: boolean; message?: string } | null>(null);
+  const [pairingCodeInput, setPairingCodeInput] = useState('');
+  const [isPairingWithCode, setIsPairingWithCode] = useState(false);
+  const [pairingError, setPairingError] = useState<string | null>(null);
 
   // Live Spoken Monitor: What AI Hears & What AI Says
   const [currentAgentSpeakingText, setCurrentAgentSpeakingText] = useState('');
@@ -1166,6 +1170,85 @@ export const PhoneBooth: React.FC<PhoneBoothProps> = ({ onSwitchToTyping, onRepo
           </DialogHeader>
 
           <div className="space-y-4 py-3">
+            {/* Quick Connect with Pairing Code */}
+            <div className="p-3.5 rounded-xl border border-emerald-500/30 bg-emerald-500/5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                  Pair via Code (Zero Config)
+                </span>
+                <span className="text-[10px] text-muted-foreground">Expires in 5m</span>
+              </div>
+              <p className="text-[11px] text-muted-foreground leading-tight">
+                Enter the 8-character code shown on your SafeSpeak laptop terminal.
+              </p>
+              <div className="flex gap-2">
+                <Input
+                  value={pairingCodeInput}
+                  onChange={(e) => {
+                    const formatted = formatPairingCode(e.target.value);
+                    setPairingCodeInput(formatted);
+                    setPairingError(null);
+                  }}
+                  placeholder="K7M4 - X9P2"
+                  maxLength={11}
+                  className="font-mono text-center text-sm font-bold tracking-wider uppercase bg-background"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={isPairingWithCode || pairingCodeInput.replace(/[^A-Z0-9]/gi, '').length < 4}
+                  onClick={async () => {
+                    setIsPairingWithCode(true);
+                    setPairingError(null);
+                    try {
+                      const res = await lookupPairingSession(pairingCodeInput);
+                      if (res.success && res.session) {
+                        const targetUrl = `ws://${res.session.host}:${res.session.port}`;
+                        setTempWsUrl(targetUrl);
+                        savePhoneBoothWsUrl(targetUrl);
+                        savePairedHost(res.session.host, res.session.port, pairingCodeInput);
+                        const probe = await phoneBoothManager.probeConnection(targetUrl);
+                        if (probe.success) {
+                          setTestResult({
+                            success: true,
+                            message: `✅ Paired with laptop (${res.session.host})! Latency: ${probe.latencyMs}ms. SafeSpeak AI Ready!`
+                          });
+                          setIsConnected(true);
+                        } else {
+                          setTestResult({
+                            success: false,
+                            message: `⚠️ Code verified, but laptop at ${res.session.host}:${res.session.port} is unreachable. Ensure both devices are on the same Wi-Fi/Hotspot.`
+                          });
+                        }
+                      } else {
+                        setPairingError(res.error || 'Invalid or expired code.');
+                      }
+                    } catch (err: any) {
+                      setPairingError(err.message || 'Failed to verify pairing code');
+                    } finally {
+                      setIsPairingWithCode(false);
+                    }
+                  }}
+                  className="shrink-0 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                >
+                  {isPairingWithCode ? 'Verifying...' : 'Pair & Connect'}
+                </Button>
+              </div>
+              {pairingError && (
+                <p className="text-[11px] text-rose-500 font-medium">{pairingError}</p>
+              )}
+            </div>
+
+            <div className="relative py-1">
+              <div className="absolute inset-0 flex items-center">
+                <span className="w-full border-t" />
+              </div>
+              <div className="relative flex justify-center text-[10px] uppercase">
+                <span className="bg-background px-2 text-muted-foreground">Or Manual IP</span>
+              </div>
+            </div>
+
             <div className="space-y-2">
               <label className="text-xs font-semibold text-muted-foreground flex items-center justify-between">
                 <span>WebSocket URL</span>

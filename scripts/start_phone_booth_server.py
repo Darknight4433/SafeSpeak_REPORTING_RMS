@@ -1230,17 +1230,62 @@ async def main_server():
     # 5. Launch WebSocket Server
     lan_ip = get_lan_ip()
     host_name = socket.gethostname().lower()
+
+    # Generate 8-character human-readable Pairing Code (XXXX-XXXX)
+    import random
+    chars = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+    raw_code = "".join(random.choice(chars) for _ in range(8))
+    pairing_code = f"{raw_code[:4]}-{raw_code[4:]}"
+    clean_code = raw_code.upper()
+
+    # Register temporary pairing session in Firebase RTDB
+    def _register_firebase_pairing():
+        try:
+            rtdb_url = f"https://safespeak-6c554-default-rtdb.asia-southeast1.firebasedatabase.app/pairingSessions/{clean_code}.json"
+            now_ms = int(time.time() * 1000)
+            payload = {
+                "host": lan_ip,
+                "port": WS_PORT,
+                "status": "available",
+                "createdAt": now_ms,
+                "expiresAt": now_ms + (300 * 1000), # 5 minute validity
+                "paired": False,
+                "aiModel": active_model
+            }
+            req = urllib.request.Request(rtdb_url, data=json.dumps(payload).encode("utf-8"), method="PUT")
+            req.add_header("Content-Type", "application/json")
+            with urllib.request.urlopen(req, timeout=4) as resp:
+                pass
+        except Exception:
+            # Fallback if offline or rules awaiting publish
+            pass
+
+    threading.Thread(target=_register_firebase_pairing, daemon=True).start()
+
+    # Save pairing code to local file for reference
+    try:
+        with open("pairing_code.txt", "w", encoding="utf-8") as pf:
+            pf.write(pairing_code)
+    except Exception:
+        pass
+
     print("\n======================================================================")
-    print(f"🚀 SafeSpeak Streaming Voice Engine LIVE!")
+    print("SafeSpeak Local AI")
+    print(f"AI Engine: Ollama / Local Neural Engine")
+    print(f"Model: {active_model}")
+    print("● AI ONLINE")
+    print("----------------------------------------------------------------------")
+    print("PAIRING CODE")
+    print(f"  >>>  {pairing_code}  <<<")
+    print("Enter this code in your SafeSpeak Android app")
+    print("Session: Active (Expires in 5 minutes)")
+    print("Connected devices: 0")
+    print("Connection: Awaiting pairing")
+    print("======================================================================")
+    print(f"Direct Network Details:")
     print(f"   - Local Loopback: ws://127.0.0.1:{WS_PORT}")
     print(f"   - LAN Address:    ws://{lan_ip}:{WS_PORT}")
     print(f"   - Hostname URL:   ws://{host_name}.local:{WS_PORT}")
-    print(f"   - Active Model:   {active_model}")
-    print(f"   - Latency Target: <150ms (Sentence-Streaming Mode)")
-    print("======================================================================")
-    print(f"💡 On your SafeSpeak Kiosk / Raspberry Pi, connect to:")
-    print(f"   ⭐ ws://{host_name}.local:{WS_PORT}  (Works on ANY Wi-Fi without changing!)")
-    print(f"   👉 ws://{lan_ip}:{WS_PORT}")
     print("======================================================================\n")
 
     # Start UDP Discovery Beacon so Raspberry Pi auto-connects without typing IP

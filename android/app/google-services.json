@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "847458508055",
+    "firebase_url": "https://safespeak-6c554-default-rtdb.asia-southeast1.firebasedatabase.app",
+    "project_id": "safespeak-6c554",
+    "storage_bucket": "safespeak-6c554.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:847458508055:android:80d09a32cf598cd5e3eb52",
+        "android_client_info": {
+          "package_name": "org.safespeak.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAdPDfV9Y2zBccv_LEmprEeHyFhFzvkYes"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
