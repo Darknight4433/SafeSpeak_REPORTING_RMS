@@ -35,12 +35,13 @@ if %ERRORLEVEL% NEQ 0 (
     exit /b 1
 )
 
-:: 3. Configure Windows Firewall for Raspberry Pi Inbound Access (Ports 8765 & 5173)
-echo [1/5] Configuring Windows Firewall for Raspberry Pi...
+:: 3. Configure Windows Firewall for LAN Inbound Access (Ports 8765, 8766, 8080, and UDP 8767)
+echo [1/5] Configuring Windows Firewall for SafeSpeak dual-agent ports...
 netsh advfirewall firewall add rule name="SafeSpeak-AI-Voice-WS-8765" dir=in action=allow protocol=TCP localport=8765 >nul 2>nul
-netsh advfirewall firewall add rule name="SafeSpeak-Web-Server-5173" dir=in action=allow protocol=TCP localport=5173 >nul 2>nul
+netsh advfirewall firewall add rule name="SafeSpeak-Companion-WS-8766" dir=in action=allow protocol=TCP localport=8766 >nul 2>nul
+netsh advfirewall firewall add rule name="SafeSpeak-Web-Server-8080" dir=in action=allow protocol=TCP localport=8080 >nul 2>nul
 netsh advfirewall firewall add rule name="SafeSpeak-AutoDiscovery-UDP-8767" dir=in action=allow protocol=UDP localport=8767 >nul 2>nul
-echo       [OK] Firewall rules active for ports 8765 (AI Voice), 5173 (Web), and 8767 (Auto-Discovery).
+echo       [OK] Firewall rules active for ports 8765 (Booth), 8766 (Companion), 8080 (Web), and 8767 (UDP Discovery).
 
 :: 4. Detect Current Local LAN IPv4 & Hostname
 set "CURRENT_IP=127.0.0.1"
@@ -56,8 +57,10 @@ set "LAPTOP_MDNS=%COMPUTERNAME%.local"
 echo LAPTOP_IP=%CURRENT_IP%
 echo LAPTOP_HOSTNAME=%LAPTOP_MDNS%
 echo WS_URL=ws://%CURRENT_IP%:8765
+echo COMPANION_WS_URL=ws://%CURRENT_IP%:8766
 echo MDNS_WS_URL=ws://%LAPTOP_MDNS%:8765
-echo WEB_URL=http://%CURRENT_IP%:5173/#/report
+echo MDNS_COMPANION_WS_URL=ws://%LAPTOP_MDNS%:8766
+echo WEB_URL=http://%CURRENT_IP%:8080/#/report
 ) > "%~dp0laptop_connection.txt"
 
 (

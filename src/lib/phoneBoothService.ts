@@ -49,8 +49,8 @@ export interface PhoneBoothState {
   error: string | null;
 }
 
-export const SECONDARY_LAPTOP_WS_URL = 'ws://192.168.1.50:8765';
-export const MDNS_LAPTOP_WS_URL = 'ws://desktop-5tk1mc6.local:8765';
+export const SECONDARY_LAPTOP_WS_URL = 'ws://desktop-4l1f9jg.local:8765';
+export const MDNS_LAPTOP_WS_URL = 'ws://desktop-4l1f9jg.local:8765';
 const DEFAULT_WS_URL = SECONDARY_LAPTOP_WS_URL;
 const STORAGE_KEY_WS = 'safespeak_phone_booth_ws';
 
@@ -437,16 +437,10 @@ export class PhoneBoothSessionManager {
       : null;
 
     const candidates = Array.from(new Set([
-      'ws://192.168.1.50:8765',
-      'ws://desktop-5tk1mc6.local:8765',
+      'ws://desktop-4l1f9jg.local:8765',
       preferredUrl,
       dynamicHostWs,
-      'ws://192.168.1.4:8765',
-      'ws://192.168.1.3:8765',
-      'ws://192.168.1.2:8765',
       getSavedPhoneBoothWsUrl(),
-      'ws://10.94.141.76:8765',
-      'ws://192.168.10.39:8765',
       ...(isLocalhostHost ? ['ws://127.0.0.1:8765', 'ws://localhost:8765'] : []),
     ].filter(Boolean) as string[]));
 
@@ -510,42 +504,40 @@ export class PhoneBoothSessionManager {
     this.isProcessingQueue = false;
     this.currentAgentBubbleText = "";
 
-    // 1. Initialize Firebase Conversation entry immediately
-    try {
-      this.currentReportNumber = await getNextReportNumber();
-      const reportIdStr = formatReportId(this.currentReportNumber);
-      
-      const convRef = push(ref(database, 'conversations'));
-      this.currentConversationKey = convRef.key;
-
-      if (this.currentConversationKey) {
-        await set(convRef, {
-          conversationId: this.currentConversationKey,
-          reportId: reportIdStr,
-          school: SCHOOL_CONFIG.name,
-          startedAt: serverTimestamp(),
-          status: 'in_progress',
-          stationId: 'booth-main',
-          transcript: [],
-          extractedSlots: {},
-          emotionalArc: []
-        });
-      }
-
-      this.notify({
-        isCallActive: true,
-        conversationId: this.currentConversationKey,
-        reportId: reportIdStr,
-        turns: [],
-        currentEmotion: 'Connecting...',
-        error: null
-      });
-    } catch (fbErr) {
-      console.warn('Firebase conversation init error (will continue locally):', fbErr);
-    }
-
-    // 2. Discover active server and connect
+    // 1. Discover active server and connect WebSocket immediately (non-blocking)
     const targetWsUrl = await this.findActiveServerUrl(serverUrl);
+
+    // Initialize Firebase conversation entry in background so it never stalls the call
+    this.notify({
+      isCallActive: true,
+      turns: [],
+      currentEmotion: 'Listening',
+      error: null
+    });
+    (async () => {
+      try {
+        this.currentReportNumber = await getNextReportNumber();
+        const reportIdStr = formatReportId(this.currentReportNumber);
+        const convRef = push(ref(database, 'conversations'));
+        this.currentConversationKey = convRef.key;
+        if (this.currentConversationKey) {
+          await set(convRef, {
+            conversationId: this.currentConversationKey,
+            reportId: reportIdStr,
+            school: SCHOOL_CONFIG.name,
+            startedAt: serverTimestamp(),
+            status: 'in_progress',
+            stationId: 'booth-main',
+            transcript: [],
+            extractedSlots: {},
+            emotionalArc: []
+          });
+        }
+        this.notify({ conversationId: this.currentConversationKey, reportId: reportIdStr });
+      } catch (fbErr) {
+        console.warn('Firebase conversation init error (continuing locally):', fbErr);
+      }
+    })();
 
     return new Promise((resolve) => {
       try {

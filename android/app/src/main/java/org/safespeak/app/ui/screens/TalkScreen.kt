@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -17,30 +18,25 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-
-data class ChatMessage(
-    val id: String,
-    val sender: String, // "child" or "ai"
-    val text: String,
-    val emotion: String? = null
-)
+import org.safespeak.app.data.AiClientManager
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TalkScreen(
-    pairedHost: String?,
-    pairedPort: Int?
+    isConnected: Boolean,
+    connectedHost: String?
 ) {
     var inputText by remember { mutableStateOf("") }
     var isListening by remember { mutableStateOf(false) }
+    val messages by AiClientManager.messages.collectAsState()
+    val isThinking by AiClientManager.isThinking.collectAsState()
+    val listState = rememberLazyListState()
     val primaryTeal = Color(0xFF0F766E)
 
-    val messages = remember {
-        mutableStateListOf(
-            ChatMessage("1", "ai", "Hi Alex! I'm SafeSpeak AI. You can talk to me about your school day, things that made you happy, or anything that feels a little heavy. I'm right here with you.", "warm"),
-            ChatMessage("2", "child", "Nobody really talked to me at school today.", null),
-            ChatMessage("3", "ai", "That sounds like a day when you might have felt left out. Was it something that happened during class, at lunch, or throughout the day?", "empathetic")
-        )
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.size - 1)
+        }
     }
 
     Column(
@@ -48,7 +44,7 @@ fun TalkScreen(
             .fillMaxSize()
             .background(Color(0xFFF8FAFC))
     ) {
-        // Top Bar with Pairing Status
+        // Top Bar with Auto-Discovery Status
         Surface(
             color = Color.White,
             shadowElevation = 2.dp,
@@ -65,11 +61,18 @@ fun TalkScreen(
                     Box(
                         modifier = Modifier
                             .size(10.dp)
-                            .background(Color(0xFF10B981), shape = CircleShape)
+                            .background(
+                                if (isConnected) Color(0xFF10B981) else Color(0xFFF59E0B),
+                                shape = CircleShape
+                            )
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (!pairedHost.isNullOrEmpty()) "Connected to Local AI (${pairedHost})" else "SafeSpeak AI Companion",
+                        text = if (isConnected && !connectedHost.isNullOrEmpty()) {
+                            "AI Connected ($connectedHost)"
+                        } else {
+                            "Searching Local Wi-Fi for AI..."
+                        },
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color(0xFF334155)
@@ -90,6 +93,7 @@ fun TalkScreen(
 
         // Message List
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
@@ -135,6 +139,17 @@ fun TalkScreen(
                             )
                         }
                     }
+                }
+            }
+
+            if (isThinking) {
+                item {
+                    Text(
+                        text = "SafeSpeak AI is thinking...",
+                        fontSize = 12.sp,
+                        color = Color(0xFF64748B),
+                        modifier = Modifier.padding(start = 44.dp)
+                    )
                 }
             }
         }
@@ -191,19 +206,8 @@ fun TalkScreen(
                 IconButton(
                     onClick = {
                         if (inputText.isNotBlank()) {
-                            val userText = inputText.trim()
-                            messages.add(ChatMessage(System.currentTimeMillis().toString(), "child", userText))
+                            AiClientManager.sendTextMessage(inputText)
                             inputText = ""
-
-                            // Empathetic follow up
-                            messages.add(
-                                ChatMessage(
-                                    (System.currentTimeMillis() + 1).toString(),
-                                    "ai",
-                                    "Thank you for sharing that with me. It takes courage to talk about how you feel. Do you want to unpack that together, or would you like to try a calming activity?",
-                                    "supportive"
-                                )
-                            )
                         }
                     },
                     modifier = Modifier

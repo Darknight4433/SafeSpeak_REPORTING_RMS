@@ -145,19 +145,62 @@ def transcribe_local_whisper_bytes(audio_bytes: bytes, language: str = None) -> 
         print(f"⚠️ Local Whisper transcription error: {e}")
         return None
 
+def transcribe_google_fallback_bytes(audio_bytes: bytes, language: str = None) -> str | None:
+    """Pure-Python STT fallback (SpeechRecognition) when faster-whisper is unavailable (e.g. Python 3.15)."""
+    if not audio_bytes or len(audio_bytes) < 400:
+        return None
+    try:
+        import io
+        import speech_recognition as sr
+        recognizer = sr.Recognizer()
+        with sr.AudioFile(io.BytesIO(audio_bytes)) as source:
+            audio_data = recognizer.record(source)
+        lang_code = "ml-IN" if language == "ml" else "en-IN"
+        text = recognizer.recognize_google(audio_data, language=lang_code).strip()
+        if text:
+            print(f"🎙️ [Fallback STT ({lang_code})] Transcribed: \"{text}\"")
+            return text
+        return ""
+    except Exception as e:
+        print(f"⚠️ Fallback STT error: {e}")
+        return None
+
 def transcribe_audio_bytes(audio_bytes: bytes, language: str = None) -> str | None:
-    """Zero-quota, reliable speech-to-text pipeline."""
+    """Zero-quota, reliable speech-to-text pipeline with automatic pure-Python fallback."""
     # 1. Primary: 100% Local Whisper STT (instant, unlimited, no 401 errors)
     text = transcribe_local_whisper_bytes(audio_bytes, language)
-    if text is not None:
+    if text:
         return text
+    # 2. Fallback: Pure-Python SpeechRecognition (works on Python 3.15 without C++ wheels)
+    fb_text = transcribe_google_fallback_bytes(audio_bytes, language)
+    if fb_text:
+        return fb_text
     return ""
 
 # Server Configuration
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST_URL", "http://127.0.0.1:11434")
-DEFAULT_MODEL = os.environ.get("SAFESPEAK_MODEL", "llama3.2:3b")
-TARGET_MODELS = [DEFAULT_MODEL, "llama3.2:3b", "qwen2.5:3b", "llama3.2:1b", "qwen2.5:1.5b"]
+DEFAULT_MODEL = os.environ.get("SAFESPEAK_MODEL", "llama3.2:1b")
+TARGET_MODELS = [DEFAULT_MODEL, "llama3.2:1b", "qwen2.5:1.5b", "llama3.2:3b", "qwen2.5:3b"]
 WS_PORT = int(os.environ.get("SAFESPEAK_WS_PORT", 8765))
+COMPANION_WS_PORT = int(os.environ.get("SAFESPEAK_COMPANION_WS_PORT", 8766))
+WEB_PORT = int(os.environ.get("SAFESPEAK_WEB_PORT", 8080))
+# CPU GGUF tuning (Ryzen 7 5825U: 8 physical cores, 16 GB RAM, 2 GB Radeon iGPU)
+OLLAMA_NUM_THREADS = int(os.environ.get("SAFESPEAK_NUM_THREADS", min(8, os.cpu_count() or 4)))
+OLLAMA_NUM_CTX = int(os.environ.get("SAFESPEAK_NUM_CTX", 2048))
+
+# Everyday Companion & Rehabilitation Support Persona Prompt (Port 8766)
+COMPANION_SYSTEM_PROMPT = """You are SafeSpeak Companion, a warm, supportive, age-appropriate AI friend inside the SafeSpeak mobile app.
+You help children with:
+1. Everyday emotional support (school day, friendships, stress, hobbies, feeling heard).
+2. Post-rehabilitation continuity (healthy routines, positive habits, goals, asking trusted adults or counsellors for help without shame).
+3. Reflecting on interactive decision-making games and communication skills.
+
+RULES:
+- Keep replies warm, natural, and concise (1 to 3 short sentences, easy to read on a phone).
+- Do NOT interrogate the child or act like a formal incident-reporting intake form.
+- Do NOT ask multiple questions at once. Respect when the child wants to change the subject or stop.
+- Never diagnose or profile the child, and never encourage hiding relapse, substance use, self-harm, or safety concerns from caring professionals.
+- Never use markdown, asterisks, or bullet lists. Plain friendly text only."""
 
 # Safeguarding Conversational Persona Prompt (Emotionally Intelligent, Spoken Voice Mode)
 CONVERSATIONAL_SYSTEM_PROMPT = """You are SafeSpeak AI, an emotionally intelligent, warm, gentle, and deeply caring companion in a school safety phone booth (similar to ChatGPT Voice mode).
@@ -867,10 +910,13 @@ def stream_qwen_chat(conversation_history, active_model, session_language="en"):
         "model": active_model,
         "messages": messages,
         "stream": True,
+        "keep_alive": -1,
         "options": {
             "temperature": 0.35,
             "top_p": 0.9,
-            "num_predict": 128
+            "num_predict": 128,
+            "num_thread": OLLAMA_NUM_THREADS,
+            "num_ctx": OLLAMA_NUM_CTX
         }
     }).encode("utf-8")
 
@@ -925,7 +971,13 @@ def extract_slots_background(conversation_history, active_model):
             ],
             "stream": False,
             "format": "json",
-            "options": {"temperature": 0.1, "num_predict": 120}
+            "keep_alive": -1,
+            "options": {
+                "temperature": 0.1,
+                "num_predict": 120,
+                "num_thread": OLLAMA_NUM_THREADS,
+                "num_ctx": OLLAMA_NUM_CTX
+            }
         }).encode("utf-8")
 
         req = urllib.request.Request(
@@ -983,9 +1035,9 @@ async def handle_websocket_client(websocket, active_model):
     current_turn_task = None
 
     try:
-        # Initial greeting: Phase 1 Welcoming the Child with bilingual language preference question
-        initial_greeting = "Hello! Would you prefer to talk in English or Malayalam? ഏത് ഭാഷയിലാണ് സംസാരിക്കാൻ ഇഷ്ടം?"
-        greeting_audio = await asyncio.get_running_loop().run_in_executor(None, synthesize_elevenlabs_b64, initial_greeting, "ml")
+        # Initial greeting: clean English voice by default (student can switch to Malayalam anytime)
+        initial_greeting = "Hello! I'm SafeSpeak AI. Take your time — you can tell me what happened, or let me know if you prefer to speak in Malayalam."
+        greeting_audio = await asyncio.get_running_loop().run_in_executor(None, synthesize_elevenlabs_b64, initial_greeting, "en")
         
         await websocket.send(json.dumps({
             "type": "agent_stream_sentence",
@@ -1181,15 +1233,175 @@ async def handle_websocket_client(websocket, active_model):
     except Exception as e:
         print(f"📴 [CALL DISCONNECTED] Client connection dropped: {e}")
 
-def start_udp_discovery_beacon(ws_port=8765, broadcast_port=8767):
-    """Broadcasts discovery beacons across the local network so Raspberry Pi finds the laptop automatically."""
+def stream_companion_chat(conversation_history, active_model, session_language="en"):
+    """Streams everyday companion replies from the shared local Ollama instance."""
+    system_prompt = COMPANION_SYSTEM_PROMPT
+    if session_language == "ml":
+        system_prompt += "\n\nRespond warmly in simple spoken Malayalam (മലയാളത്തിൽ സംസാരിക്കുക). Keep it 1-2 short sentences."
+
+    messages = [{"role": "system", "content": system_prompt}]
+    messages.extend(conversation_history[-14:])
+
+    payload = json.dumps({
+        "model": active_model,
+        "messages": messages,
+        "stream": True,
+        "keep_alive": -1,
+        "options": {
+            "temperature": 0.45,
+            "top_p": 0.9,
+            "num_predict": 140,
+            "num_thread": OLLAMA_NUM_THREADS,
+            "num_ctx": OLLAMA_NUM_CTX
+        }
+    }).encode("utf-8")
+
+    req = urllib.request.Request(
+        f"{OLLAMA_HOST}/api/chat",
+        data=payload,
+        headers={"Content-Type": "application/json"}
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=30) as res:
+            sentence_buffer = ""
+            for line in res:
+                if not line:
+                    continue
+                chunk = json.loads(line.decode("utf-8"))
+                token = chunk.get("message", {}).get("content", "")
+                sentence_buffer += token
+
+                match = re.search(r'([.!?]+(\s+|$))', sentence_buffer)
+                if match:
+                    end_idx = match.end()
+                    sentence = sentence_buffer[:end_idx].strip()
+                    sentence_buffer = sentence_buffer[end_idx:]
+                    if sentence:
+                        yield sentence
+
+            if sentence_buffer.strip():
+                yield sentence_buffer.strip()
+    except Exception as e:
+        print(f"⚠️ Companion streaming error: {e}. Using warm fallback.")
+        yield "I'm here with you. Tell me a bit more about that whenever you're ready, or we can try a breathing exercise or game together."
+
+async def handle_companion_websocket_client(websocket, active_model):
+    """Manages SafeSpeak Companion App sessions on port 8766 (no reporting intake or auto-hangup)."""
+    client_ip = websocket.remote_address[0] if hasattr(websocket, 'remote_address') else 'unknown'
+    print(f"\n🌱 [COMPANION CONNECTED] SafeSpeak App connected from: {client_ip}")
+
+    session_language = "en"
+    conversation_history = []
+    current_turn_task = None
+
+    async def process_companion_turn(user_text, include_audio=False):
+        nonlocal session_language
+        try:
+            print(f"🧒 [App] \"{user_text}\"")
+            conversation_history.append({"role": "user", "content": user_text})
+
+            is_ml = bool(re.search(r'\b(malayalam|മലയാളം|മലയാളത്തിൽ)\b|[\u0d00-\u0d7f]', user_text, re.IGNORECASE))
+            if is_ml and session_language != "ml":
+                session_language = "ml"
+
+            await websocket.send(json.dumps({"type": "agent_thinking"}))
+
+            full_reply = ""
+            loop = asyncio.get_running_loop()
+            queue = asyncio.Queue()
+
+            def producer():
+                try:
+                    for s in stream_companion_chat(conversation_history, active_model, session_language):
+                        loop.call_soon_threadsafe(queue.put_nowait, s)
+                except Exception as pe:
+                    print(f"⚠️ Companion producer error: {pe}")
+                finally:
+                    loop.call_soon_threadsafe(queue.put_nowait, None)
+
+            threading.Thread(target=producer, daemon=True).start()
+
+            while True:
+                sentence = await queue.get()
+                if sentence is None:
+                    break
+                full_reply += " " + sentence
+                audio_b64 = None
+                if include_audio:
+                    audio_b64 = await loop.run_in_executor(None, synthesize_elevenlabs_b64, sentence, session_language)
+                await websocket.send(json.dumps({
+                    "type": "agent_stream_sentence",
+                    "sentence": sentence,
+                    "audio_base64": audio_b64,
+                    "detected_emotion": "Supportive",
+                    "is_final_turn": False
+                }))
+
+            conversation_history.append({"role": "assistant", "content": full_reply.strip()})
+            print(f"🤖 [App Companion] \"{full_reply.strip()}\"")
+        except asyncio.CancelledError:
+            print("🛑 [App] Companion turn cancelled by new input.")
+        except Exception as te:
+            print(f"⚠️ Companion turn error: {te}")
+
+    try:
+        async for message in websocket:
+            try:
+                data = json.loads(message)
+                msg_type = data.get("type", "student_speech")
+
+                if msg_type == "set_language":
+                    session_language = "ml" if data.get("language") == "ml" else "en"
+                    await websocket.send(json.dumps({"type": "language_switched", "language": session_language}))
+                    continue
+
+                if msg_type == "barge_in":
+                    if current_turn_task and not current_turn_task.done():
+                        current_turn_task.cancel()
+                    continue
+
+                if msg_type in ("student_speech", "student_audio", "chat_message"):
+                    if current_turn_task and not current_turn_task.done():
+                        current_turn_task.cancel()
+
+                    include_audio = bool(data.get("include_audio", msg_type == "student_audio"))
+                    if msg_type == "student_audio":
+                        raw_b64 = data.get("audio_base64", "")
+                        audio_bytes = base64.b64decode(raw_b64) if raw_b64 else b""
+                        user_text = await asyncio.get_running_loop().run_in_executor(
+                            None, transcribe_audio_bytes, audio_bytes, session_language
+                        )
+                        if not user_text:
+                            continue
+                        await websocket.send(json.dumps({
+                            "type": "student_speech_transcribed",
+                            "text": user_text
+                        }))
+                    else:
+                        user_text = data.get("text", "").strip()
+
+                    if user_text:
+                        current_turn_task = asyncio.create_task(process_companion_turn(user_text, include_audio))
+            except Exception as me:
+                print(f"⚠️ Companion message parse error: {me}")
+    except Exception:
+        pass
+    finally:
+        if current_turn_task and not current_turn_task.done():
+            current_turn_task.cancel()
+        print(f"🌱 [COMPANION DISCONNECTED] SafeSpeak App session ended from: {client_ip}")
+
+def start_udp_discovery_beacon(ws_port=8765, companion_ws_port=8766, web_port=8080, broadcast_port=8767):
+    """Broadcasts discovery beacons across the local network so Android/Pi finds both AI agents automatically."""
     def beacon_loop():
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
         payload = json.dumps({
             "service": "safespeak_ai",
             "ws_port": ws_port,
-            "web_port": 5173,
+            "companion_ws_port": companion_ws_port,
+            "web_port": web_port,
             "hostname": socket.gethostname()
         }).encode("utf-8")
         while True:
@@ -1201,7 +1413,7 @@ def start_udp_discovery_beacon(ws_port=8765, broadcast_port=8767):
 
     t = threading.Thread(target=beacon_loop, daemon=True, name="SafeSpeakBeacon")
     t.start()
-    print(f"📡 [AUTO-DISCOVERY] Broadcaster live on UDP {broadcast_port} (Raspberry Pi connects automatically!)")
+    print(f"📡 [AUTO-DISCOVERY] Broadcaster live on UDP {broadcast_port} (Booth :{ws_port}, App :{companion_ws_port}, Web :{web_port})")
 
 async def main_server():
     print("======================================================================")
@@ -1283,16 +1495,23 @@ async def main_server():
     print("Connection: Awaiting pairing")
     print("======================================================================")
     print(f"Direct Network Details:")
-    print(f"   - Local Loopback: ws://127.0.0.1:{WS_PORT}")
-    print(f"   - LAN Address:    ws://{lan_ip}:{WS_PORT}")
-    print(f"   - Hostname URL:   ws://{host_name}.local:{WS_PORT}")
+    print(f"   - Phone Booth Agent (Reporting): ws://{host_name}.local:{WS_PORT}  (LAN: ws://{lan_ip}:{WS_PORT})")
+    print(f"   - Companion Agent (App):         ws://{host_name}.local:{COMPANION_WS_PORT}  (LAN: ws://{lan_ip}:{COMPANION_WS_PORT})")
+    print(f"   - Shared Ollama LLM:             {OLLAMA_HOST} ({active_model})")
+    print(f"   - Web App URL:                   http://{host_name}.local:{WEB_PORT}  (LAN: http://{lan_ip}:{WEB_PORT})")
     print("======================================================================\n")
 
-    # Start UDP Discovery Beacon so Raspberry Pi auto-connects without typing IP
-    start_udp_discovery_beacon(WS_PORT)
+    # Start UDP Discovery Beacon advertising both AI agent ports and the web port
+    start_udp_discovery_beacon(WS_PORT, COMPANION_WS_PORT, WEB_PORT)
 
-    async with websockets.serve(lambda ws: handle_websocket_client(ws, active_model), "0.0.0.0", WS_PORT):
-        await asyncio.Future()
+    # When launched via RUN-DUAL-AGENTS.bat, Agent 2 runs in its own window (SAFESPEAK_DISABLE_COMPANION=1)
+    if os.environ.get("SAFESPEAK_DISABLE_COMPANION") == "1":
+        async with websockets.serve(lambda ws: handle_websocket_client(ws, active_model), "0.0.0.0", WS_PORT):
+            await asyncio.Future()
+    else:
+        async with websockets.serve(lambda ws: handle_websocket_client(ws, active_model), "0.0.0.0", WS_PORT), \
+                   websockets.serve(lambda ws: handle_companion_websocket_client(ws, active_model), "0.0.0.0", COMPANION_WS_PORT):
+            await asyncio.Future()
 
 if __name__ == "__main__":
     try:

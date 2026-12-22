@@ -31,21 +31,52 @@ import { lookupPairingSession, formatPairingCode, savePairedHost, getSavedPaired
 export const ChildApp: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'home' | 'talk' | 'feel' | 'play' | 'myday'>('home');
 
-  // Pairing State
-  const [isPaired, setIsPaired] = useState(false);
-  const [pairingInput, setPairingInput] = useState('');
-  const [pairingLoading, setPairingLoading] = useState(false);
-  const [pairingError, setPairingError] = useState<string | null>(null);
-  const [laptopHost, setLaptopHost] = useState<string>('127.0.0.1:8765');
+  // Same-Network Direct Auto-Connect to Companion Agent (port 8766, no pairing code required)
+  const autoHost = typeof window !== 'undefined' && window.location.hostname ? window.location.hostname : '127.0.0.1';
+  const [isConnected, setIsConnected] = useState(false);
+  const [laptopHost] = useState<string>(`${autoHost}:8766`);
+  const wsRef = React.useRef<WebSocket | null>(null);
 
-  // Check saved pairing on load
   useEffect(() => {
-    const saved = getSavedPairedHost();
-    if (saved) {
-      setLaptopHost(`${saved.host}:${saved.port}`);
-      setIsPaired(true);
-    }
-  }, []);
+    const wsUrl = `ws://${autoHost}:8766`;
+    let cancelled = false;
+
+    const connectWs = () => {
+      try {
+        const ws = new WebSocket(wsUrl);
+        wsRef.current = ws;
+
+        ws.onopen = () => {
+          if (!cancelled) setIsConnected(true);
+        };
+
+        ws.onmessage = (event) => {
+          try {
+            const data = JSON.parse(event.data);
+            if (data.type === 'agent_stream_sentence' && data.sentence) {
+              if (data.sentence.includes('English or Malayalam')) return;
+              const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+              setMessages((prev) => [...prev, { sender: 'ai', text: data.sentence, time: now }]);
+            }
+          } catch {
+            // ignore parse errors
+          }
+        };
+
+        ws.onclose = () => {
+          if (!cancelled) setIsConnected(false);
+        };
+      } catch {
+        if (!cancelled) setIsConnected(false);
+      }
+    };
+
+    connectWs();
+    return () => {
+      cancelled = true;
+      try { wsRef.current?.close(); } catch {}
+    };
+  }, [autoHost]);
 
   // Talk Chat Messages
   const [messages, setMessages] = useState<Array<{ sender: 'ai' | 'child'; text: string; time: string }>>([
@@ -78,25 +109,6 @@ export const ChildApp: React.FC = () => {
     { id: '5', title: 'Review notes for counselor session', category: 'Continuity of Care', done: false }
   ]);
 
-  const handlePair = async () => {
-    setPairingLoading(true);
-    setPairingError(null);
-    try {
-      const res = await lookupPairingSession(pairingInput);
-      if (res.success && res.session) {
-        setLaptopHost(`${res.session.host}:${res.session.port}`);
-        savePairedHost(res.session.host, res.session.port, pairingInput);
-        setIsPaired(true);
-      } else {
-        setPairingError(res.error || 'Pairing code not found or expired.');
-      }
-    } catch (err: any) {
-      setPairingError(err.message || 'Error communicating with Firebase');
-    } finally {
-      setPairingLoading(false);
-    }
-  };
-
   const handleSendMessage = () => {
     if (!inputText.trim()) return;
     const userMsg = inputText.trim();
@@ -105,17 +117,21 @@ export const ChildApp: React.FC = () => {
     setMessages((prev) => [...prev, { sender: 'child', text: userMsg, time: now }]);
     setInputText('');
 
-    // Empathetic companion reply
-    setTimeout(() => {
-      setMessages((prev) => [
-        ...prev,
-        {
-          sender: 'ai',
-          text: "Thank you for sharing that with me. It takes courage to talk about how you feel. Do you want to talk more about what happened, or would you like to try a calming activity?",
-          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        }
-      ]);
-    }, 600);
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'student_speech', text: userMsg }));
+    } else {
+      // Fallback empathetic reply if local AI server is offline
+      setTimeout(() => {
+        setMessages((prev) => [
+          ...prev,
+          {
+            sender: 'ai',
+            text: "Thank you for sharing that with me. It takes courage to talk about how you feel. Do you want to talk more about what happened, or would you like to try a calming activity?",
+            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          }
+        ]);
+      }, 600);
+    }
   };
 
   return (
@@ -123,7 +139,7 @@ export const ChildApp: React.FC = () => {
       {/* Mobile Shell Container */}
       <div className="w-full max-w-md bg-white min-h-screen shadow-xl flex flex-col relative border-x border-slate-200">
         
-        {/* Top Header / Pairing Banner */}
+        {/* Top Header */}
         <header className="px-5 py-4 bg-emerald-700 text-white flex items-center justify-between sticky top-0 z-30 shadow-sm">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center font-bold text-base">
@@ -132,8 +148,8 @@ export const ChildApp: React.FC = () => {
             <div>
               <h1 className="text-base font-bold leading-tight">SafeSpeak</h1>
               <p className="text-[11px] text-emerald-100 flex items-center gap-1">
-                <span className={`w-1.5 h-1.5 rounded-full ${isPaired ? 'bg-emerald-300' : 'bg-amber-300'}`} />
-                {isPaired ? `AI Linked (${laptopHost})` : 'Awaiting Laptop Pairing'}
+                <span className={`w-1.5 h-1.5 rounded-full ${isConnected ? 'bg-emerald-300' : 'bg-amber-300'}`} />
+                {isConnected ? `AI Online (${laptopHost})` : 'Connecting on Local Wi-Fi...'}
               </p>
             </div>
           </div>
@@ -144,42 +160,6 @@ export const ChildApp: React.FC = () => {
             <HelpCircle className="w-3 h-3" /> Helpline 1098
           </a>
         </header>
-
-        {/* Pairing Code Banner (if not paired) */}
-        {!isPaired && (
-          <div className="m-4 p-4 rounded-2xl bg-emerald-50 border border-emerald-200 shadow-sm space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-emerald-800 flex items-center gap-1.5">
-                <Laptop className="w-4 h-4 text-emerald-600" />
-                Pair with Laptop AI Server
-              </span>
-              <span className="text-[10px] text-emerald-600 font-semibold">Firebase Broker</span>
-            </div>
-            <p className="text-[11px] text-emerald-700 leading-snug">
-              Enter the 8-character code displayed in your laptop terminal:
-            </p>
-            <div className="flex gap-2">
-              <Input
-                value={pairingInput}
-                onChange={(e) => {
-                  setPairingInput(formatPairingCode(e.target.value));
-                  setPairingError(null);
-                }}
-                placeholder="K7M4 - X9P2"
-                maxLength={11}
-                className="font-mono text-center font-bold text-sm tracking-wider uppercase bg-white border-emerald-300"
-              />
-              <Button
-                onClick={handlePair}
-                disabled={pairingLoading || pairingInput.length < 4}
-                className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs px-3 shrink-0"
-              >
-                {pairingLoading ? 'Linking...' : 'Pair AI'}
-              </Button>
-            </div>
-            {pairingError && <p className="text-[11px] text-rose-500 font-medium">{pairingError}</p>}
-          </div>
-        )}
 
         {/* TAB 1: HOME */}
         {activeTab === 'home' && (
